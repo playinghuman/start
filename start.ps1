@@ -18,9 +18,10 @@ if (-not (Online)) { Stop-Here 'github.com cannot be reached from this PC.' 'Loo
 FindNew
 $gitUrl = if ($isArm64) { 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-arm64.exe' } else { 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe' }
 $ghUrl  = if ($isArm64) { 'https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_arm64.msi' } else { 'https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_amd64.msi' }
+$ghZip  = if ($isArm64) { 'https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_arm64.zip' } else { 'https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_windows_amd64.zip' }
 $makers = @(
     @{ name = 'git'; label = 'Git (about 350 MB)'; by = 'Johannes Schindelin'; url = $gitUrl; all = '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /ALLUSERS'; one = '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /CURRENTUSER' },
-    @{ name = 'gh'; label = 'the GitHub CLI (about 50 MB)'; by = 'GitHub, Inc.'; url = $ghUrl; all = '/qn /norestart' })
+    @{ name = 'gh'; label = 'the GitHub CLI (about 50 MB)'; by = 'GitHub, Inc.'; url = $ghUrl; zip = $ghZip; all = '/qn /norestart' })
 # Straight from its maker, and started only when Windows says the signature on it is valid and that maker's.
 function Get-Maker($p, $dir) {
     $file = Join-Path $dir ([IO.Path]::GetFileName($p.url))
@@ -36,6 +37,25 @@ if ($missing) {
     if (-not $Go) { Stop-Here "this needs $names, which is not on this PC. Nothing was installed yet." ('Tell the person: it would be installed beside their programs, nothing they have is changed, and Windows may ask them to click Yes. Only when they say yes, run: ' + (Again $At ' -Go')) }
     $admin = ([Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value -contains 'S-1-5-32-544')
     foreach ($p in $missing) {
+        # Zero-admin portable zip fallback for gh (handles UAC-filtered admin tokens and standard accounts cleanly).
+        if (-not $admin -and -not $p.one -and $p.zip) {
+            $dir = Join-Path $env:TEMP "playing-human-$([guid]::NewGuid().ToString('N'))"; [void](New-Item -ItemType Directory -Path $dir)
+            try {
+                Write-Output "Fetching portable $($p.label) (no admin prompt needed)."
+                $zipFile = Join-Path $dir ([IO.Path]::GetFileName($p.zip))
+                $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+                Invoke-WebRequest -UseBasicParsing -Uri $p.zip -OutFile $zipFile
+                $dest = Join-Path $env:LOCALAPPDATA 'Programs\gh'
+                Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue
+                Expand-Archive -LiteralPath $zipFile -DestinationPath $dest -Force
+                $binDir = Join-Path $dest 'bin'
+                $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+                if ($userPath -notlike "*$binDir*") { [Environment]::SetEnvironmentVariable('Path', "$binDir;$userPath", 'User') }
+                $env:Path = "$binDir;$env:Path"
+            } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+            FindNew
+            if (Has $p.name) { continue }
+        }
         $how = if ($admin) { $p.all } else { $p.one }
         if (-not $how) { Stop-Here "$($p.label) can only be installed with admin rights." 'Somebody with admin rights on this PC installs it (https://cli.github.com); then run this again.' }
         $dir = Join-Path $env:TEMP "playing-human-$([guid]::NewGuid().ToString('N'))"; [void](New-Item -ItemType Directory -Path $dir)
@@ -60,11 +80,17 @@ $env:GIT_TERMINAL_PROMPT = '0'; $env:GH_NO_UPDATE_NOTIFIER = '1'
 # 2. Where it is, or where it should go. Asked of the person, never guessed.
 $remote = 'github\.com[:/]playinghuman/luden(\.git)?$'
 function IsIt($dir) {
-    [IO.File]::Exists("$dir\control-plane\tools\setup.ps1") -and [IO.Directory]::Exists("$dir\.git") -and
+    ([IO.File]::Exists("$dir\control-plane\tools\setup.ps1") -or [IO.File]::Exists("$dir\harness\tools\setup.ps1")) -and [IO.Directory]::Exists("$dir\.git") -and
     ((& git -C $dir remote get-url origin 2>$null) -match $remote) -and [bool](& git -C $dir rev-parse --verify -q HEAD 2>$null)
 }
 function HasLook($dir) {
-    [IO.File]::Exists("$dir\control-plane\tools\ops\setup-look.ts")
+    [IO.File]::Exists("$dir\control-plane\tools\ops\setup-look.ts") -or [IO.File]::Exists("$dir\harness\tools\ops\setup-look.ts") -or [IO.File]::Exists("$dir\harness\tools\setup-look.mjs")
+}
+function SetupScript($dir) {
+    if ([IO.File]::Exists("$dir\control-plane\tools\setup.ps1")) { Join-Path $dir 'control-plane\tools\setup.ps1' } else { Join-Path $dir 'harness\tools\setup.ps1' }
+}
+function LocalDir($dir) {
+    if ([IO.Directory]::Exists("$dir\control-plane")) { Join-Path $dir 'local' } else { Join-Path $dir 'harness\local' }
 }
 function BadPlace($dir) {
     $synced = @($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer) | Where-Object { $_ -and $dir.StartsWith($_, 'OrdinalIgnoreCase') }
@@ -103,7 +129,7 @@ if (-not $there) {
 # 3. GitHub. An account that may read the repository is used as it is. Otherwise Luden gets a sign-in of its own, in its own
 # folder, and the account the person uses elsewhere stays the active one.
 $asked = 'playinghuman/luden'
-$gh = if ($there) { "$At\local\gh" } else { "$At.gh" }
+$gh = if ($there) { Join-Path (LocalDir $At) 'gh' } else { "$At.gh" }
 if ([IO.File]::Exists("$gh\hosts.yml")) { $env:GH_CONFIG_DIR = $gh }
 function Sees { $script:said = & gh repo view $asked --json name 2>&1; $LASTEXITCODE -eq 0 }
 function Mine { $keep = $env:GH_CONFIG_DIR; $env:GH_CONFIG_DIR = $script:his; try { $t = & gh auth token --hostname github.com 2>$null; if ($t) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("$t"))) } } finally { $env:GH_CONFIG_DIR = $keep } }
@@ -158,10 +184,11 @@ if (-not $there) {
     & git clone -c core.longpaths=true -c "$cred=" -c "$cred=!${own}gh auth git-credential" https://github.com/playinghuman/luden.git $part
     if ($LASTEXITCODE -ne 0) { Stop-Here 'the download did not finish.' ('Look at the internet and the free space, and run: ' + (Again $At)) }
     if ($own) {
-        $to = "$part\local"; [void](New-Item -ItemType Directory -Force -Path $to)
+        $to = LocalDir $part; [void](New-Item -ItemType Directory -Force -Path $to)
         Move-Item -LiteralPath $gh -Destination "$to\gh"
+        $finalGh = Join-Path (LocalDir $At) 'gh'
         & git -C $part config --local --replace-all $cred '""'
-        & git -C $part config --local --add $cred "!GH_CONFIG_DIR='$("$At\local\gh".Replace('\', '/'))' gh auth git-credential"
+        & git -C $part config --local --add $cred "!GH_CONFIG_DIR='$($finalGh.Replace('\', '/'))' gh auth git-credential"
         $env:GH_CONFIG_DIR = $null
     }
     if (Test-Path -LiteralPath $At) { Remove-Item -LiteralPath $At -Force }
@@ -171,5 +198,5 @@ if (-not $there) {
 Write-Output "The repository is in $At. Its own setup goes on from here: it looks at this PC first and changes nothing before the person says go."
 
 # 5. The rest is the repository's.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $At 'control-plane\tools\setup.ps1')
+& powershell -NoProfile -ExecutionPolicy Bypass -File (SetupScript $At)
 exit $LASTEXITCODE
