@@ -10,7 +10,7 @@ This is a teammate's first interaction with our system. Do **not** overwhelm the
 - **ZERO commentary.** Never narrate what you are running, downloading, installing, retrying, or debugging. Never paste terminal output, file paths, or the raw setup report.
 - **Only message the user when they can do something about it:**
   - **One-time go / approval:** Summarize only what needs their yes (folder + okay to proceed, and any item that would touch something already on their PC, plus why) in 1–2 plain lines.
-  - **User actions:** Tell them simply what to do right now (e.g. `"Sign in to GitHub in your browser with the code XXXX-XXXX."`, `"Sign in to Google and Tailscale with your @playinghuman.studio account (on Mac, click Allow on the Tailscale VPN popup if asked)."`, `"Click Yes on the Windows prompt."`, `"Send this T3 pairing link and code to Tushar."`).
+  - **User actions:** Tell them simply what to do right now (e.g. `"Sign in to GitHub in your browser with the code XXXX-XXXX."`, `"Sign in to Google and Tailscale with your @playinghuman.studio account (on Mac, click Allow on the Tailscale VPN popup if asked)."`, `"Click Yes on the Windows prompt."`).
   - **Missing permissions:** Say in 1 line: `"Tell Tushar to give you <X> access."`
   - **Unresolvable error:** Log everything silently first (see below), then say ONLY: `"Onboarding log has been saved — please let Tushar know."`
   - **Finished:** `"You're all set! Let Tushar know if you need anything."`
@@ -55,7 +55,8 @@ run the command
 
 - **Leave what is theirs alone.** Nothing already on their PC is updated, switched, or changed globally without their explicit yes to that item (ask in 1–2 plain lines why). Silence is a no.
 - **Minimize prompts:** When asking for their `"go"`, pass `--answer reference=no` alongside `--go <8 letters>` unless they tell you they already have the old Unity repo locally.
-- **Fast defaults (~5–10 min):** Android Emulator (`--with-emulator`), `ffmpeg`, `maestro`, and `perfetto` are skipped by default. `luden`, `games/pcgo-alt`, `games/00.prototype`, T3 Code (+ admin pairing on `:8443`), GitHub handle capture, and telemetry jobs (`launchd` / `systemd` / Task Scheduler) are all handled automatically by `setup`.
+- **Fast defaults (~5–10 min):** Android Emulator (`--with-emulator`), `ffmpeg`, `maestro`, and `perfetto` are skipped by default. `luden`, `games/pcgo-alt`, `games/00.prototype`, T3 Code (installed if missing; no admin pairing loop), GitHub handle capture, and telemetry jobs (`launchd` / `systemd` / Task Scheduler) are all handled automatically by `setup`.
+- **Single-entry macOS (Apple Silicon & Intel) / Linux:** Once the user approves the folder (default `~/luden`), pass `--at "$HOME/luden" --go` to `start.sh` so prerequisite CLIs (`gh`), repo clone, pinned Node+npm (`local/toolchain/node`), direct `gcloud` with bundled Python, and Tailscale run in one entry without Homebrew rebuild loops.
 - **Exit code 3** is a normal pause for user input/approval, not an error.
 - Run long setup commands in the background or with a long timeout so they aren't cut off mid-download.
 - **Never** ask for a password, token, or unlock code in chat. **Never** edit these scripts or bypass a safety refusal.

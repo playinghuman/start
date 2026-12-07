@@ -22,8 +22,12 @@ while [ $# -gt 0 ]; do
     --go)
       GO=1
       ;;
+    --)
+      shift
+      break
+      ;;
     -h|--help)
-      echo "Usage: sh start.sh [--at <folder>] [--go]"
+      echo "Usage: sh start.sh [--at <folder>] [--go] [-- <setup.sh args...>]"
       exit 0
       ;;
     *)
@@ -35,8 +39,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# Ensure standard user-local and Homebrew directories are visible.
-for extra in "$HOME/.local/bin" "$HOME/.t3/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
+# Ensure standard user-local, Google Cloud SDK, and Homebrew directories are visible.
+for extra in "$HOME/.local/bin" "$HOME/.t3/bin" "$HOME/google-cloud-sdk/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
   if [ -d "$extra" ]; then
     case ":$PATH:" in
       *":$extra:"*) ;;
@@ -143,7 +147,7 @@ if [ -n "$MISSING" ]; then
   if ! command -v git >/dev/null 2>&1; then
     if [ "$OS_KEY" = "macos" ]; then
       if command -v brew >/dev/null 2>&1; then
-        brew install git || stop_here "git could not be installed via Homebrew." "Run: xcode-select --install  (then run $(again "$AT" "--go") again)."
+        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install git || stop_here "git could not be installed via Homebrew." "Run: xcode-select --install  (then run $(again "$AT" "--go") again)."
       else
         stop_here "Git is not installed on this Mac yet." "Run: xcode-select --install  (click Install in the macOS popup, wait for it to finish, then run $(again "$AT" "--go") again)."
       fi
@@ -161,11 +165,8 @@ if [ -n "$MISSING" ]; then
     fi
   fi
   if ! command -v gh >/dev/null 2>&1; then
-    if [ "$OS_KEY" = "macos" ] && command -v brew >/dev/null 2>&1; then
-      brew install gh || install_gh_user || stop_here "GitHub CLI (gh) could not be installed." "Install gh (https://cli.github.com), then run $(again "$AT" "--go") again."
-    else
-      install_gh_user || stop_here "GitHub CLI (gh) could not be installed." "Install gh (https://cli.github.com), then run $(again "$AT" "--go") again."
-    fi
+    # Prefer direct official binary into ~/.local/bin/gh first (fast, zero sudo, avoids slow Homebrew rebuilds on Intel Mac).
+    install_gh_user || { [ "$OS_KEY" = "macos" ] && command -v brew >/dev/null 2>&1 && HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install gh; } || stop_here "GitHub CLI (gh) could not be installed." "Install gh (https://cli.github.com), then run $(again "$AT" "--go") again."
   fi
   command -v git >/dev/null 2>&1 || stop_here "Git is still not on PATH." "Open a new terminal and run: $(again "$AT" "--go")"
   command -v gh  >/dev/null 2>&1 || stop_here "GitHub CLI (gh) is still not on PATH." "Open a new terminal and run: $(again "$AT" "--go")"
@@ -310,5 +311,5 @@ fi
 
 echo "The repository is in $AT. Luden's setup goes on from here: it looks at this machine first and changes nothing before the person says go."
 
-# 5. Hand off to Luden's own cross-OS setup script.
-exec sh "$AT/control-plane/tools/setup.sh"
+# 5. Hand off to Luden's own cross-OS setup script (forwarding any extra args after --).
+exec sh "$AT/control-plane/tools/setup.sh" "$@"
